@@ -39,6 +39,12 @@
       gap: 16px;
     }
 
+    /* [추가 기능] 다음 블록 미리보기 캔버스 */
+    #nextCanvas {
+      display: block;
+      margin: 0 auto;
+    }
+
     .panel-box {
       background: #1e293b;
       border: 1px solid #334155;
@@ -115,6 +121,11 @@
 
   <!-- 사이드 패널 -->
   <div class="side-panel">
+    <!-- [추가 기능] 다음 블록 미리보기 -->
+    <div class="panel-box">
+      <h3>다음 블록</h3>
+      <canvas id="nextCanvas" width="120" height="80"></canvas>
+    </div>
     <div class="panel-box">
       <h3>점수</h3>
       <div class="value" id="scoreDisplay">0</div>
@@ -132,6 +143,7 @@
       ← → 이동<br>
       ↑ 회전<br>
       ↓ 빠르게<br>
+      Space 즉시 낙하<br>
     </div>
   </div>
 
@@ -195,6 +207,11 @@ let linesCleared = 0;
 let gameOver     = false;
 let lastTime     = 0;
 let dropInterval = 1000;        // ms — 자동 하강 간격 (레벨에 따라 줄어듦)
+let nextPiece    = null;        // [추가 기능] 다음에 나올 블록
+
+// [추가 기능] 다음 블록 미리보기용 캔버스
+const nextCanvas = document.getElementById('nextCanvas');
+const nextCtx    = nextCanvas.getContext('2d');
 
 // ============================================================
 //  ■ 단일 블록 그리기 헬퍼 — 이미 완성되어 있습니다
@@ -248,16 +265,62 @@ function initBoard() {
 //    const type = PIECE_TYPES[ Math.floor(Math.random() * PIECE_TYPES.length) ];
 //    중앙 x = Math.floor((COLS - shape[0].length) / 2)
 // ============================================================
-function createPiece() {
+// [추가 기능] 랜덤 블록 하나를 만들어 반환하는 함수
+function randomPiece() {
   // 7종 블록 중 하나를 랜덤으로 선택
   const type  = PIECE_TYPES[Math.floor(Math.random() * PIECE_TYPES.length)];
   const shape = SHAPES[type].map(row => [...row]); // 원본 SHAPES가 바뀌지 않도록 복사
-  currentPiece = {
+  return {
     shape: shape,
     color: COLORS[type],
     x: Math.floor((COLS - shape[0].length) / 2), // 가로 중앙
     y: 0                                         // 맨 위
   };
+}
+
+function createPiece() {
+  // [추가 기능] 미리 정해 둔 다음 블록을 현재 블록으로 가져오고, 새 다음 블록을 뽑음
+  if (!nextPiece) nextPiece = randomPiece(); // 게임 첫 시작이면 다음 블록부터 생성
+  currentPiece = nextPiece;
+  nextPiece    = randomPiece();
+  drawNext();                                // 미리보기 화면 갱신
+}
+
+// [추가 기능] 다음 블록을 오른쪽 작은 캔버스 가운데에 그리기
+function drawNext() {
+  const size = 20;                           // 미리보기 한 칸 크기(px)
+  nextCtx.fillStyle = '#1e293b';
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+  if (!nextPiece) return;
+
+  const { shape, color } = nextPiece;
+  const offsetX = (nextCanvas.width  - shape[0].length * size) / 2; // 가로 가운데 정렬
+  const offsetY = (nextCanvas.height - shape.length    * size) / 2; // 세로 가운데 정렬
+  for (let row = 0; row < shape.length; row++) {
+    for (let col = 0; col < shape[row].length; col++) {
+      if (shape[row][col]) {
+        nextCtx.fillStyle = color;
+        nextCtx.fillRect(offsetX + col * size, offsetY + row * size, size - 1, size - 1);
+      }
+    }
+  }
+}
+
+// [추가 기능] 지금 위치에서 바로 떨어뜨렸을 때 몇 칸 내려가는지 계산
+function dropDistance() {
+  let d = 0;
+  while (!isCollision(currentPiece, 0, d + 1)) d++;
+  return d;
+}
+
+// [추가 기능] 하드 드롭: 바닥까지 한 번에 떨어뜨리고 바로 고정
+function hardDrop() {
+  const d = dropDistance();
+  currentPiece.y += d;
+  score += d * 2;   // 떨어뜨린 칸 수 × 2점 보너스
+  updateUI();
+  lockAndNext();
+  lastTime = performance.now(); // 새 블록부터 자동 하강 타이머 다시 시작
 }
 
 // ============================================================
@@ -438,6 +501,19 @@ function draw() {
     }
   }
 
+  // [추가 기능] 고스트 블록: 떨어질 위치를 반투명으로 미리 표시
+  if (currentPiece && !gameOver) {
+    const ghostY = currentPiece.y + dropDistance();
+    const { shape } = currentPiece;
+    ctx.globalAlpha = 0.25;                  // 반투명
+    for (let row = 0; row < shape.length; row++) {
+      for (let col = 0; col < shape[row].length; col++) {
+        if (shape[row][col]) drawBlock(currentPiece.x + col, ghostY + row, currentPiece.color);
+      }
+    }
+    ctx.globalAlpha = 1.0;                   // 원래 불투명도로 복구
+  }
+
   // ③ 현재 떨어지는 블록 그리기
   if (currentPiece) {
     const { shape, color, x, y } = currentPiece;
@@ -466,7 +542,7 @@ document.addEventListener('keydown', (e) => {
   if (!currentPiece) return;
 
   // 방향키를 누를 때 페이지가 스크롤되지 않도록 막기
-  if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+  if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) {
     e.preventDefault();
   }
 
@@ -496,6 +572,10 @@ document.addEventListener('keydown', (e) => {
       }
       break;
     }
+
+    case ' ':          // [추가 기능] 스페이스바: 하드 드롭
+      hardDrop();
+      break;
   }
 
   draw();  // 이동 후 바로 화면 갱신
